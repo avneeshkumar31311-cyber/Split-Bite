@@ -1,0 +1,177 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum RoomStatus {
+  OPEN
+  LOCKED
+  ORDERED
+  SETTLED
+  CANCELLED
+}
+
+enum FeeSplitMode {
+  PROPORTIONAL
+  EQUAL
+}
+
+enum ParticipantRole {
+  HOST
+  MEMBER
+}
+
+enum SettlementStatus {
+  PENDING
+  CLAIMED_PAID
+  CONFIRMED
+  DISPUTED
+}
+
+enum DataSource {
+  DEMO
+  SWIGGY_MCP
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String?  @unique
+  passwordHash String?
+  upiId        String?
+  isGuest      Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  hostedRooms         OrderRoom[]       @relation("HostedRooms")
+  participations      RoomParticipant[]
+  addedItems          CartItem[]        @relation("AddedCartItems")
+  itemShares          CartItemShare[]
+  settlementsToPay    Settlement[]      @relation("SettlementPayer")
+  settlementsToReceive Settlement[]     @relation("SettlementPayee")
+
+  @@index([email])
+}
+
+model OrderRoom {
+  id                String       @id @default(cuid())
+  code              String       @unique
+  hostId            String
+  restaurantId      String
+  restaurantName    String
+  dataSource        DataSource   @default(DEMO)
+  status            RoomStatus   @default(OPEN)
+  feeSplitMode      FeeSplitMode @default(PROPORTIONAL)
+  deliveryFeePaise  Int          @default(0)
+  packagingFeePaise Int          @default(0)
+  platformFeePaise  Int          @default(0)
+  taxTotalPaise     Int          @default(0)
+  discountTotalPaise Int         @default(0)
+  appliedCouponCode String?
+  createdAt         DateTime     @default(now())
+  lockedAt          DateTime?
+  expiresAt         DateTime
+
+  host          User              @relation("HostedRooms", fields: [hostId], references: [id], onDelete: Cascade)
+  participants  RoomParticipant[]
+  items         CartItem[]
+  billSnapshots BillSnapshot[]
+  settlements   Settlement[]
+
+  @@index([code])
+  @@index([hostId])
+  @@index([status])
+}
+
+model RoomParticipant {
+  id       String          @id @default(cuid())
+  roomId   String
+  userId   String
+  role     ParticipantRole @default(MEMBER)
+  joinedAt DateTime        @default(now())
+
+  room OrderRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([roomId, userId])
+  @@index([userId])
+}
+
+model CartItem {
+  id                 String   @id @default(cuid())
+  roomId             String
+  addedById          String
+  externalItemId     String
+  name               String
+  unitPricePaise     Int
+  quantity           Int      @default(1)
+  customizationsJson Json     @default("[]")
+  notes              String?
+  isShared           Boolean  @default(false)
+  clientRequestId    String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  room    OrderRoom       @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  addedBy User            @relation("AddedCartItems", fields: [addedById], references: [id], onDelete: Cascade)
+  shares  CartItemShare[]
+
+  @@unique([roomId, clientRequestId])
+  @@index([roomId])
+  @@index([addedById])
+}
+
+model CartItemShare {
+  id            String @id @default(cuid())
+  cartItemId    String
+  participantId String
+  weight        Int    @default(1)
+
+  cartItem    CartItem @relation(fields: [cartItemId], references: [id], onDelete: Cascade)
+  participant User     @relation(fields: [participantId], references: [id], onDelete: Cascade)
+
+  @@unique([cartItemId, participantId])
+  @@index([participantId])
+}
+
+model BillSnapshot {
+  id              String   @id @default(cuid())
+  roomId          String
+  version         Int      @default(1)
+  subtotalPaise   Int
+  grandTotalPaise Int
+  breakdownJson   Json
+  createdAt       DateTime @default(now())
+
+  room OrderRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  @@unique([roomId, version])
+  @@index([roomId])
+}
+
+model Settlement {
+  id          String           @id @default(cuid())
+  roomId      String
+  payerId     String
+  payeeId     String
+  amountPaise Int
+  status      SettlementStatus @default(PENDING)
+  upiRef      String?
+  claimedAt   DateTime?
+  confirmedAt DateTime?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  room  OrderRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  payer User      @relation("SettlementPayer", fields: [payerId], references: [id], onDelete: Cascade)
+  payee User      @relation("SettlementPayee", fields: [payeeId], references: [id], onDelete: Cascade)
+
+  @@unique([roomId, payerId, payeeId])
+  @@index([roomId])
+  @@index([payerId])
+  @@index([payeeId])
+}
